@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react';
-import { getBlob } from '../api/client.js';
+import { getBlob, getRootBlob } from '../api/client.js';
+import { stripApiSuffix, buildFilesUrl } from '../utils/mediaUrl.js';
 import { getBaseUrl, getConfig } from '../config.js';
 
 function getMediaBaseUrl() {
   const cfg = getConfig();
   if (cfg.baseUrl && /^https?:\/\//i.test(cfg.baseUrl)) {
-    return cfg.baseUrl.replace(/\/$/, '');
+    // 必须剥掉 /api/v1 与 /api 后缀：存储代理挂在引擎根（/files），
+    // 配置里写了 /api/v1 时若原样拼接会得到 /api/v1/files → 404。
+    return stripApiSuffix(cfg.baseUrl);
   }
-  const base = getBaseUrl().replace(/\/api\/v1\/?$/, '').replace(/\/$/, '');
+  const base = stripApiSuffix(getBaseUrl());
   if (base && /^https?:\/\//i.test(base)) return base;
   if (cfg.baseUrl && typeof cfg.baseUrl === 'string') {
-    const rel = cfg.baseUrl.replace(/\/$/, '');
+    const rel = stripApiSuffix(cfg.baseUrl);
     if (!rel.startsWith('/')) return rel;
   }
   return 'http://localhost:8080';
@@ -29,9 +32,11 @@ export function resolveUrl(url) {
   if (/^https?:\/\//i.test(url)) return url;
 
   const base = getMediaBaseUrl();
-  // 任意内部存储引用 → 统一走 /files?file_path= 鉴权代理
+  // 任意内部存储引用 → 统一走 /files?file_path= 鉴权代理。
+  // 注意是**根路径** `/files`：后端把存储代理注册在引擎根上，
+  // `/api/v1/files` 不存在（只有 presigned 子路由），请求会 404。
   if (STORAGE_REF_RE.test(url)) {
-    return `${base}/api/v1/files?file_path=${encodeURIComponent(url)}`;
+    return buildFilesUrl(base, url);
   }
   // 其他自定义 scheme（data:、blob: 等）原样返回
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
@@ -153,10 +158,15 @@ function releaseFetchSlot() {
   if (next) next();
 }
 
-// 带并发限制的图片字节拉取（MarkdownImage 与 WikiView hydrate 共用）
+// 带并发限制的图片字节拉取（MarkdownImage 与 WikiView hydrate 共用）。
+//
+// `/files` 是**根路径**路由（后端注册在引擎根，不在 /api/v1 分组下），
+// 必须走 getRootBlob；否则 getBlob 会拼成 `/api/v1/files` 得到 404 ——
+// 这是 Wiki 图片「[图片加载失败] HTTP 404」的直接原因。
 export async function fetchImageBlob(path, params) {
   const release = await acquireFetchSlot();
   try {
+    if (path === '/files') return await getRootBlob(path, params);
     return await getBlob(path, params);
   } finally {
     release();

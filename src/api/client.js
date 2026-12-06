@@ -2,6 +2,7 @@ import { getBaseUrl, getConfig } from '../config.js';
 import { logRequest, logResponse } from './debug.js';
 import { buildAuthHeaders, resolveAuthMode, AUTH_MODE_ACCOUNT } from '../utils/auth.js';
 import { refreshToken } from './auth.js';
+import { buildRootUrlFrom } from '../utils/mediaUrl.js';
 
 // preview 读取策略：文本类读取完整内容（上限 2MB，覆盖绝大多数文档），
 // 避免 6064 字节时代码把长文档截断成 ~4500 字符（曾导致"预览显示不完整、网页端正常"的反馈）
@@ -164,6 +165,38 @@ export async function getText(path, params = {}) {
     logResponse({ id: reqEntry.id, status: 0, statusText: err.name, error: err.message || String(err) });
     throw err;
   }
+}
+
+/**
+ * 根路径 URL（**不带** `/api/v1` 前缀）。
+ *
+ * WeKnora 后端把存储代理注册在引擎根上：`GET /files?file_path=…`
+ * （见 internal/router/files.go 的 serveFilesWithResources），
+ * 而不是 `/api/v1/files`。后者在 Go 路由里根本不存在，请求会得到
+ * 纯文本 `404 page not found` —— 这正是 Wiki 图片全部显示失败的根因。
+ *
+ * `/api/v1/files` 名下只有 `presigned` 与 `presigned-preview` 两个子路由，
+ * 都需要 HMAC 签名或 Admin 角色，不能拿来直接取图。
+ */
+export function buildRootUrl(path) {
+  return buildRootUrlFrom(getBaseUrl(), path);
+}
+
+// 从根路径取 blob（存储代理等非 /api/v1 路由用）。
+export async function getRootBlob(path, params = {}) {
+  const url = new URL(buildRootUrl(path), window.location.origin);
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  });
+  const headers = { ...getHeaders(false), Accept: '*/*' };
+
+  const res = await fetch(url.toString(), { headers });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try { const body = await res.json(); msg = body.error?.message || body.message || msg; } catch {}
+    throw new Error(msg);
+  }
+  return await res.blob();
 }
 
 // 获取文件 blob（用于图片等二进制资源）

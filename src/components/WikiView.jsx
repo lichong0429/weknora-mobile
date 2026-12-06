@@ -18,6 +18,7 @@ import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import 'katex/dist/katex.min.css';
 import { markdownUrlTransform } from '../utils/markdownUrl.js';
+import { normalizeMathDelimiters } from '../utils/wikiMath.js';
 import {
   BROWSE_FOLDER, BROWSE_TYPE, PAGE_SIZE,
   extractFolders, pageMeta, planSubfolderRequest, buildFolderListCall,
@@ -394,7 +395,9 @@ function WikiView({ kbId, initialSlug }) {
 
   if (selectedPage) {
     // isHtml 已在 useEffect 之前声明过了（见上方 useEffect 块前），这里直接用
-    const mdSource = preprocessWikiLinks(pageContent);
+    // 先把 \(...\) / \[...\] 归一成 $...$ / $$...$$，再处理 wiki 链接：
+    // remark-math 只认美元符号分隔符，不转换的话这类公式会原样显示成文本。
+    const mdSource = preprocessWikiLinks(normalizeMathDelimiters(pageContent));
     // 详情页类型标签：取列表项或详情响应里的 page_type，都没有时显示「页面」
     const detailType = selectedPage.page_type || pageDetail?.page_type;
     return (
