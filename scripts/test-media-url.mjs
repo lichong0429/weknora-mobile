@@ -63,11 +63,13 @@ eq('空 base 无前导斜杠', buildRootUrlFrom('', 'files'), '/files');
 
 console.log('=== 4. 真实配置组合（防止回归到 /api/v1/files）===');
 {
+  // 用 RFC 5737 文档保留地址，避免把真实内网 / Tailscale 地址写进仓库
+  // （check-secrets 会把内网地址判为阻断项）
   const configs = [
-    'http://100.99.183.21:8088',
-    'http://100.99.183.21:8088/',
-    'http://100.99.183.21:8088/api/v1',
-    'http://100.99.183.21:8088/api/v1/',
+    'http://198.51.100.7:8088',
+    'http://198.51.100.7:8088/',
+    'http://198.51.100.7:8088/api/v1',
+    'http://198.51.100.7:8088/api/v1/',
     'https://weknora.example.com/api/v1'
   ];
   for (const c of configs) {
