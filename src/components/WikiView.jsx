@@ -395,6 +395,8 @@ function WikiView({ kbId, initialSlug }) {
   if (selectedPage) {
     // isHtml 已在 useEffect 之前声明过了（见上方 useEffect 块前），这里直接用
     const mdSource = preprocessWikiLinks(pageContent);
+    // 详情页类型标签：取列表项或详情响应里的 page_type，都没有时显示「页面」
+    const detailType = selectedPage.page_type || pageDetail?.page_type;
     return (
       <div className="fixed inset-0 z-40 flex flex-col bg-gray-50">
         <header className="safe-top flex items-center gap-2 bg-white px-4 py-3 shadow-sm">
@@ -413,7 +415,7 @@ function WikiView({ kbId, initialSlug }) {
             <div className="rounded-2xl bg-white p-4 shadow-sm">
               <div className="mb-3 flex flex-wrap gap-2">
                 <span className="rounded-lg bg-blue-50 px-2 py-1 text-xs text-blue-600">
-                  {PAGE_TYPE_LABELS[selectedPage.page_type || pageDetail?.page_type] || (selectedPage.page_type || pageDetail?.page_type) || '页面'}
+                  {detailType ? typeLabel(detailType) : '页面'}
                 </span>
                 {(selectedPage.version || pageDetail?.version) && (
                   <span className="rounded-lg bg-gray-100 px-2 py-1 text-xs text-gray-600">
