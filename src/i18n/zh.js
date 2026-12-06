@@ -119,6 +119,7 @@ export default {
 
   // ---------------------------------------------------------------- settings
   'settings.title': '设置',
+  'settings.accountTitle': '账号与连接',
   'settings.authTitle': '登录状态',
   'settings.authLoggedIn': '已登录',
   'settings.authTenant': '空间：',

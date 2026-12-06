@@ -10,7 +10,7 @@ import { isAvailable as secureIsAvailable, clear as secureClear } from '../utils
 import { APP_VERSION } from '../utils/appVersion.js';
 import { noticeText } from '../utils/noticeText.js';
 import { describeCheckFailure } from '../utils/updateMessages.js';
-import { AlertCircle, CheckCircle, Key, Globe, TestTube, Bug, Cpu, Database, Globe as WebSearchIcon, Activity, ChevronRight, Sun, Moon, Monitor, UserCircle, LogOut, RefreshCw, Languages, ShieldCheck, Lock } from 'lucide-react';
+import { AlertCircle, CheckCircle, Key, Globe, TestTube, Bug, Cpu, Database, Globe as WebSearchIcon, Activity, ChevronRight, ChevronDown, Sun, Moon, Monitor, UserCircle, LogOut, RefreshCw, Languages, ShieldCheck, Lock } from 'lucide-react';
 
 // 语言选项的标签是**语言自己的名字**（endonym），任何界面语言下都保持原样：
 // 用户在被误设成看不懂的语言时，必须还能认出自己的母语那一项。
@@ -34,6 +34,8 @@ function Settings() {
   // 没必要为了探测状态去解密一次密文）
   const [secureAvailable] = useState(() => secureIsAvailable());
   const [forgetMsg, setForgetMsg] = useState(null);
+  // 账号相关区块默认收起：设置页一进来不再被三张账号卡片占满。
+  const [accountOpen, setAccountOpen] = useState(false);
 
   // 忘记已保存的密码：先确认（不可撤销），再清掉密文并给出结果回显
   const handleForgetSavedPassword = async () => {
@@ -75,6 +77,10 @@ function Settings() {
   };
 
   const isAccount = resolveAuthMode(config) === AUTH_MODE_ACCOUNT;
+  // 折叠态摘要：只显示"是谁 / 什么方式登录"，不含任何凭据原文
+  const accountSummary = isAccount
+    ? (config.authUser?.username || config.authEmail || t('settings.authLoggedIn'))
+    : t('settings.authApiKeyMode');
 
   const handleSave = () => {
     setConfig({ baseUrl, apiKey });
@@ -113,8 +119,29 @@ function Settings() {
     <div className="p-4">
       <h2 className="mb-4 text-xl font-bold text-gray-900">{t('settings.title')}</h2>
 
+      {/* 账号相关三块合并为可折叠分组：默认收起，标题栏显示当前身份摘要。
+          折叠只影响视觉，不卸载内部状态（testStatus / forgetMsg 等仍保留）。 */}
+      <div className="mb-4 overflow-hidden rounded-2xl bg-white shadow-sm">
+        <button
+          type="button"
+          onClick={() => setAccountOpen((v) => !v)}
+          aria-expanded={accountOpen}
+          className="flex w-full items-center gap-3 p-4 text-left"
+        >
+          <div className="rounded-xl bg-brand-50 p-2 text-brand-500">
+            <UserCircle className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-gray-900">{t('settings.accountTitle')}</p>
+            <p className="truncate text-xs text-gray-500">{accountSummary}</p>
+          </div>
+          <ChevronDown className={clsx('h-5 w-5 shrink-0 text-gray-400 transition-transform', accountOpen && 'rotate-180')} />
+        </button>
+
+        {accountOpen && (
+          <div className="border-t border-gray-100 px-4 pb-4 pt-3 space-y-4">
       {/* 当前登录身份：一眼看出用的是哪种方式、是谁 */}
-      <div className="mb-4 rounded-2xl bg-white p-4 shadow-sm">
+      <div>
         <h3 className="mb-3 flex items-center gap-2 font-semibold text-gray-900">
           <UserCircle className="h-5 w-5 text-brand-500" /> {t('settings.authTitle')}
         </h3>
@@ -168,7 +195,7 @@ function Settings() {
 
       {/* 账号与安全：本机保存的密码的清除入口。
           只显示而不是探测「有没有存过」（不调 load()，避免无谓解密）。 */}
-      <div className="mb-4 rounded-2xl bg-white p-4 shadow-sm">
+      <div className="border-t border-gray-100 pt-4">
         <h3 className="mb-3 flex items-center gap-2 font-semibold text-gray-900">
           <ShieldCheck className="h-5 w-5 text-brand-500" /> {t('settings.securityTitle')}
         </h3>
@@ -212,7 +239,8 @@ function Settings() {
         )}
       </div>
 
-      <div className="space-y-4 rounded-2xl bg-white p-4 shadow-sm">
+      {/* 连接配置 */}
+      <div className="border-t border-gray-100 pt-4 space-y-4">
         <div>
           <label className="mb-1 flex items-center gap-2 text-sm font-medium text-gray-700">
             <Globe className="h-4 w-4" /> {t('settings.baseUrlTitle')}
@@ -272,6 +300,9 @@ function Settings() {
             {testing ? t('settings.testing') : t('settings.test')}
           </button>
         </div>
+      </div>
+          </div>
+        )}  {/* /accountOpen */}
       </div>
 
       <div className="mt-6 rounded-2xl bg-white p-4 shadow-sm">

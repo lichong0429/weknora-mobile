@@ -112,6 +112,7 @@ export default {
 
   // ---------------------------------------------------------------- settings
   'settings.title': 'Settings',
+  'settings.accountTitle': 'Account & connection',
   'settings.authTitle': 'Sign-in status',
   'settings.authLoggedIn': 'Signed in',
   'settings.authTenant': 'Workspace: ',

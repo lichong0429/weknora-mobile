@@ -18,20 +18,17 @@ import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import 'katex/dist/katex.min.css';
 import { markdownUrlTransform } from '../utils/markdownUrl.js';
+import {
+  BROWSE_FOLDER, BROWSE_TYPE, PAGE_SIZE,
+  extractFolders, pageMeta, planSubfolderRequest, buildFolderListCall,
+  buildRootSections, mergePages, hasMorePages, groupPagesByType, orderedTypes, typeLabel
+} from '../utils/wikiBrowse.js';
 
 // wiki 正文里的图片同样是 local:// / resource:// 等内部协议，
 // 不放行会被 react-markdown 的默认清洗置空 → 图片不显示。
 const mdUrlTransform = (url) => markdownUrlTransform(url, defaultUrlTransform);
 
-const PAGE_TYPE_ORDER = ['summary', 'entity', 'concept', 'synthesis', 'comparison'];
-const PAGE_TYPE_LABELS = {
-  summary: '摘要',
-  entity: '实体',
-  concept: '概念',
-  synthesis: '综合',
-  comparison: '对比'
-};
-const PAGE_SIZE = 20;
+// 页面类型分组顺序 / 标签来自 wikiBrowse.js（含 index 与未知类型，不再漏页）。
 // 分层 slug（如 entity/tencent）按段编码，避免把 "/" 也转义
 function encodeSlugPath(slug) {
   if (!slug) return '';
@@ -94,6 +91,8 @@ function WikiView({ kbId, initialSlug }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  // 默认按分类浏览（对齐网页端）；可切回按类型（保留旧视图）。
+  const [browseMode, setBrowseMode] = useState(BROWSE_FOLDER);
   const [viewMode, setViewMode] = useState('tree');
   const [selectedPage, setSelectedPage] = useState(null);
   const [pageDetail, setPageDetail] = useState(null);
@@ -373,7 +372,8 @@ function WikiView({ kbId, initialSlug }) {
     }
   }, [openWikiRef, extractWikiSlug]);
 
-  const grouped = groupByType(pages);
+  const grouped = groupPagesByType(pages);
+  const typeOrder = orderedTypes(grouped);
 
   // 注意：pageContent / isHtml 已经在 useEffect 之前声明过了（见上方 useEffect 块前），
   // 这里不要重复声明。1.1.92/1.2.2 的 bug 就是因为 pageContent 在 useEffect 之后才
@@ -526,6 +526,29 @@ function WikiView({ kbId, initialSlug }) {
         </div>
       </div>
 
+      {/* 浏览方式：默认「按分类」（对齐网页端），可切「按类型」（旧视图）。
+          搜索时无论哪种模式都走统一搜索结果，不受影响。 */}
+      <div className="flex rounded-xl bg-gray-100 p-1">
+        <button
+          onClick={() => setBrowseMode(BROWSE_FOLDER)}
+          className={clsx(
+            'flex flex-1 items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium transition-colors',
+            browseMode === BROWSE_FOLDER ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500'
+          )}
+        >
+          <Folder className="h-3.5 w-3.5" /> 按分类
+        </button>
+        <button
+          onClick={() => setBrowseMode(BROWSE_TYPE)}
+          className={clsx(
+            'flex flex-1 items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium transition-colors',
+            browseMode === BROWSE_TYPE ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500'
+          )}
+        >
+          <LayoutGrid className="h-3.5 w-3.5" /> 按类型
+        </button>
+      </div>
+
       <div className="flex gap-2">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
@@ -537,13 +560,15 @@ function WikiView({ kbId, initialSlug }) {
             className="w-full rounded-xl border border-gray-300 py-2.5 pl-9 pr-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
-        <button
-          onClick={() => setViewMode(viewMode === 'tree' ? 'list' : 'tree')}
-          className="rounded-xl bg-white p-2.5 shadow-sm text-gray-600"
-          title={viewMode === 'tree' ? '切换为列表' : '切换为树形'}
-        >
-          {viewMode === 'tree' ? <List className="h-5 w-5" /> : <LayoutGrid className="h-5 w-5" />}
-        </button>
+        {browseMode === BROWSE_TYPE && (
+          <button
+            onClick={() => setViewMode(viewMode === 'tree' ? 'list' : 'tree')}
+            className="rounded-xl bg-white p-2.5 shadow-sm text-gray-600"
+            title={viewMode === 'tree' ? '切换为列表' : '切换为树形'}
+          >
+            {viewMode === 'tree' ? <List className="h-5 w-5" /> : <LayoutGrid className="h-5 w-5" />}
+          </button>
+        )}
       </div>
 
       {(loadErrors.length > 0 || listError) && (
@@ -583,7 +608,11 @@ function WikiView({ kbId, initialSlug }) {
         </div>
       )}
 
-      {!debouncedQuery && (
+      {!debouncedQuery && browseMode === BROWSE_FOLDER && (
+        <FolderBrowser kbId={kbId} onOpenPage={handleOpenPage} />
+      )}
+
+      {!debouncedQuery && browseMode === BROWSE_TYPE && (
         <div className="space-y-3">
           {listLoading && page === 1 && (
             <div className="py-8 text-center text-sm text-gray-500">
@@ -606,13 +635,13 @@ function WikiView({ kbId, initialSlug }) {
           )}
 
           {viewMode === 'tree' ? (
-            PAGE_TYPE_ORDER.map((type) => {
+            typeOrder.map((type) => {
               const items = grouped[type] || [];
               if (items.length === 0) return null;
               return (
                 <div key={type} className="rounded-2xl bg-white p-3 shadow-sm">
                   <h4 className="mb-2 text-sm font-semibold text-gray-900">
-                    {PAGE_TYPE_LABELS[type] || type}
+                    {typeLabel(type)}
                     <span className="ml-1 text-xs font-normal text-gray-500">({items.length})</span>
                   </h4>
                   <div className="space-y-1">
@@ -651,6 +680,193 @@ function WikiView({ kbId, initialSlug }) {
 
           {!hasMore && pages.length > 0 && !debouncedQuery && (
             <div className="py-3 text-center text-xs text-gray-400">已加载全部 {pages.length} 个 Wiki 页面</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 按分类浏览（对齐网页端 Wiki 左侧目录树）。
+ *
+ * 数据模型（实测）：
+ *   - 根 folders 来自 /wiki/folders；page_count 是递归计数，不能直接当直连页数。
+ *   - 每个 folder 展开时才请求 /wiki/pages?folder_id=<id>，避免首屏几十个并发请求。
+ *   - has_children 为真时再请求 /wiki/folders?parent_id=<id> 拿子分类。
+ *   - 未分类页面（folder_id=''）单独一个节点，否则这 101 条永远看不到。
+ */
+function FolderBrowser({ kbId, onOpenPage }) {
+  const [roots, setRoots] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const folderRes = await Wiki.listFolders(kbId).catch(() => null);
+        const folders = extractFolders(folderRes);
+        // 未分类总数：拿 1 条只为读 total，不为渲染
+        let unfiledTotal = 0;
+        try {
+          const call = buildFolderListCall(kbId, { id: '' }, 1, 1);
+          const res = await get(call.path, call.params);
+          unfiledTotal = pageMeta(res).total || 0;
+        } catch {}
+        if (!alive) return;
+        setRoots(buildRootSections(folders, unfiledTotal));
+      } catch (e) {
+        if (alive) setError(e?.message || '加载分类失败');
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [kbId]);
+
+  if (loading) {
+    return (
+      <div className="py-10 text-center text-sm text-gray-500">
+        <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" /> 加载分类…
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+        <p className="font-medium">{error}</p>
+        <p className="mt-1 text-xs">该知识库可能未启用 Wiki 分类，或后端版本较旧。可切换到「按类型」查看。</p>
+      </div>
+    );
+  }
+  if (roots.length === 0) {
+    return (
+      <div className="py-10 text-center text-sm text-gray-500">
+        <Folder className="mx-auto mb-2 h-8 w-8 text-gray-300" />
+        <p>暂无分类</p>
+        <p className="mt-1 text-xs text-gray-400">可切换到「按类型」查看全部页面。</p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      {roots.map((folder) => (
+        <FolderNode
+          key={folder.id || 'unfiled'}
+          kbId={kbId}
+          folder={folder}
+          depth={0}
+          onOpenPage={onOpenPage}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** 单个分类节点：可展开，递归渲染子分类 + 直连页面（分页）。 */
+function FolderNode({ kbId, folder, depth, onOpenPage }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState([]);
+  const [subFolders, setSubFolders] = useState([]);
+  const [meta, setMeta] = useState({ total: null, totalPages: null });
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const loadPage = useCallback(async (pageToLoad) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const call = buildFolderListCall(kbId, folder, pageToLoad, PAGE_SIZE);
+      const res = await get(call.path, call.params);
+      const list = extractList(res);
+      const m = pageMeta(res);
+      setMeta(m);
+      setItems((prev) => mergePages(prev, list, pageToLoad));
+      setMore(hasMorePages(m, pageToLoad, (pageToLoad - 1) * PAGE_SIZE + list.length, PAGE_SIZE));
+      setPage(pageToLoad);
+    } catch (e) {
+      setError(e?.message || '加载失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [kbId, folder.id, folder._unfiled]);
+
+  const toggle = () => {
+    if (!open && items.length === 0 && !loading) {
+      loadPage(1);
+      // 子分类只在首次展开时拉一次
+      if (folder.has_children) {
+        const params = planSubfolderRequest(folder.id) || {};
+        Wiki.listFolders(kbId, params.parent_id || '').then((res) => {
+          setSubFolders(extractFolders(res));
+        }).catch(() => setSubFolders([]));
+      }
+    }
+    setOpen((v) => !v);
+  };
+
+  const count = Number(folder.page_count) || 0;
+  const label = folder.name || '未命名分类';
+
+  return (
+    <div className={depth > 0 ? 'ml-3 border-l border-gray-100 pl-2' : ''}>
+      <button
+        onClick={toggle}
+        className="flex w-full items-center gap-2 rounded-xl bg-white p-3 text-left shadow-sm active:bg-gray-50"
+      >
+        <ChevronRight className={clsx('h-4 w-4 shrink-0 text-gray-400 transition-transform', open && 'rotate-90')} />
+        <Folder className={clsx('h-4 w-4 shrink-0', folder._unfiled ? 'text-gray-400' : 'text-blue-500')} />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900">{label}</span>
+        <span className="shrink-0 text-xs text-gray-400">{count}</span>
+      </button>
+
+      {open && (
+        <div className="space-y-1 py-1">
+          {loading && items.length === 0 && (
+            <div className="py-3 text-center text-xs text-gray-500">
+              <Loader2 className="mx-auto mb-1 h-4 w-4 animate-spin" /> 加载中…
+            </div>
+          )}
+          {error && <div className="px-3 py-2 text-xs text-red-600">{error}</div>}
+
+          {subFolders.map((sub) => (
+            <FolderNode
+              key={sub.id}
+              kbId={kbId}
+              folder={sub}
+              depth={depth + 1}
+              onOpenPage={onOpenPage}
+            />
+          ))}
+
+          {items.map((p) => (
+            <button
+              key={p.slug || p.id}
+              onClick={() => onOpenPage(p)}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left active:bg-gray-50"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+              <span className="min-w-0 flex-1 truncate text-xs text-gray-700">{p.title || p.slug || p.id}</span>
+            </button>
+          ))}
+
+          {!loading && !error && items.length === 0 && subFolders.length === 0 && (
+            <div className="px-3 py-2 text-xs text-gray-400">该分类暂无页面</div>
+          )}
+
+          {more && (
+            <button
+              onClick={() => loadPage(page + 1)}
+              disabled={loading}
+              className="w-full py-2 text-center text-xs text-blue-600 disabled:text-gray-400"
+            >
+              {loading ? '加载中…' : '加载更多'}
+            </button>
           )}
         </div>
       )}
