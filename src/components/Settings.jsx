@@ -26,6 +26,7 @@ function Settings() {
   const { t, lang, setLang } = useI18n();
   const [baseUrl, setBaseUrl] = useState(config.baseUrl || 'http://localhost:8080');
   const [apiKey, setApiKey] = useState(config.apiKey || '');
+  const [webUrl, setWebUrl] = useState(config.webUrl || '');
   const [testStatus, setTestStatus] = useState(null);
   const [testing, setTesting] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -83,7 +84,7 @@ function Settings() {
     : t('settings.authApiKeyMode');
 
   const handleSave = () => {
-    setConfig({ baseUrl, apiKey });
+    setConfig({ baseUrl, apiKey, webUrl: webUrl.trim() });
     setTestStatus({ type: 'success', key: 'settings.saved' });
   };
 
@@ -91,7 +92,7 @@ function Settings() {
     setTesting(true);
     setTestStatus(null);
     try {
-      setConfig({ baseUrl, apiKey });
+      setConfig({ baseUrl, apiKey, webUrl: webUrl.trim() });
       const [kbRes, modelRes] = await Promise.all([KB.list(), Model.list()]);
       const kbCount = Array.isArray(kbRes?.data) ? kbRes.data.length : 0;
       const modelCount = Array.isArray(modelRes?.data) ? modelRes.data.length : 0;
@@ -106,7 +107,8 @@ function Settings() {
   useEffect(() => {
     setBaseUrl(config.baseUrl || 'http://localhost:8080');
     setApiKey(config.apiKey || '');
-  }, [config.baseUrl, config.apiKey]);
+    setWebUrl(config.webUrl || '');
+  }, [config.baseUrl, config.apiKey, config.webUrl]);
 
   // 主题选项：value 是持久化枚举（system/light/dark），文案走字典
   const themeOptions = [
@@ -253,6 +255,20 @@ function Settings() {
             className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
           <p className="mt-1 text-xs text-gray-500">{t('settings.baseUrlHint')}</p>
+        </div>
+
+        <div>
+          <label className="mb-1 flex items-center gap-2 text-sm font-medium text-gray-700">
+            <Globe className="h-4 w-4" /> {t('settings.webUrlTitle')}
+          </label>
+          <input
+            type="url"
+            value={webUrl}
+            onChange={(e) => setWebUrl(e.target.value)}
+            placeholder="https://weknora-mobile.example.com"
+            className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <p className="mt-1 text-xs text-gray-500">{t('settings.webUrlHint')}</p>
         </div>
 
         <div>

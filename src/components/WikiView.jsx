@@ -1,14 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useAsync } from '../hooks/useApi.js';
 import { Wiki } from '../api/endpoints.js';
 import { get } from '../api/client.js';
-import { getBaseUrl, getConfig } from '../config.js';
+import { getConfig } from '../config.js';
+import { useI18n } from '../i18n/I18nContext.jsx';
+import { buildWikiPageUrl, readWikiFavoriteSlugs, toggleWikiFavoriteSlug, writeWikiFavoriteSlugs } from '../utils/wikiPageActions.js';
 import { MarkdownImage, resolveImageUrls } from './MarkdownImage.jsx';
 import { useImageHydrate } from '../hooks/useImageHydrate.js';
 import {
   BookOpen, Search, Loader2, AlertCircle, FileText, Folder, ChevronRight,
-  BarChart3, LayoutGrid, List, ArrowLeft, Bug, Link2
+  BarChart3, LayoutGrid, List, ArrowLeft, Bug, Link2, Star, Share2
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
@@ -89,7 +90,7 @@ function resolveMediaUrls(html) {
 
 // initialSlug：从聊天正文的 [[wiki 页面]] 链接跳进来时，直接打开该页
 function WikiView({ kbId, initialSlug }) {
-  const navigate = useNavigate();
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   // 默认按分类浏览（对齐网页端）；可切回按类型（保留旧视图）。
@@ -98,7 +99,102 @@ function WikiView({ kbId, initialSlug }) {
   const [selectedPage, setSelectedPage] = useState(null);
   const [pageDetail, setPageDetail] = useState(null);
   const [pageLoading, setPageLoading] = useState(false);
+  const [favoriteSlugs, setFavoriteSlugs] = useState(() => readWikiFavoriteSlugs(kbId));
+  const [pageActionBusy, setPageActionBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState(null);
   const [pageError, setPageError] = useState(null);
+
+  useEffect(() => {
+    setFavoriteSlugs(readWikiFavoriteSlugs(kbId));
+    setActionNotice(null);
+    setSelectedPage(null);
+    setPageDetail(null);
+  }, [kbId]);
+
+  const selectedSlug = selectedPage
+    ? String(pageDetail?.slug || selectedPage.slug || selectedPage.id || selectedPage.page_id || '').trim()
+    : '';
+
+  const handleToggleFavorite = () => {
+    if (!selectedSlug) return;
+    const next = toggleWikiFavoriteSlug(favoriteSlugs, selectedSlug);
+    const saved = writeWikiFavoriteSlugs(kbId, next);
+    if (saved) setFavoriteSlugs(next);
+    setActionNotice({
+      type: saved ? 'success' : 'error',
+      key: saved
+        ? (next.includes(selectedSlug) ? 'kbDetail.wikiFavoriteAdded' : 'kbDetail.wikiFavoriteRemoved')
+        : 'kbDetail.wikiFavoriteSaveFailed'
+    });
+  };
+
+  const handleSharePage = async () => {
+    if (!selectedSlug || pageActionBusy) return;
+    const cfg = getConfig();
+    const url = buildWikiPageUrl(
+      kbId,
+      selectedSlug,
+      typeof window !== 'undefined' ? window.location : null,
+      cfg.webUrl || ''
+    );
+    if (!url) {
+      setActionNotice({
+        type: 'error',
+        key: cfg.webUrl ? 'kbDetail.wikiShareFailed' : 'kbDetail.wikiShareNeedsWebUrl'
+      });
+      return;
+    }
+
+    setPageActionBusy(true);
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: selectedPage?.title || pageDetail?.title || 'Wiki',
+            text: t('kbDetail.wikiShareText'),
+            url
+          });
+          setActionNotice({ type: 'success', key: 'kbDetail.wikiShareOpened' });
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+
+      let copied = false;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && typeof document !== 'undefined') {
+        const input = document.createElement('textarea');
+        input.value = url;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        try {
+          copied = document.execCommand('copy');
+        } finally {
+          document.body.removeChild(input);
+        }
+      }
+      setActionNotice({
+        type: copied ? 'success' : 'error',
+        key: copied ? 'kbDetail.wikiShareCopied' : 'kbDetail.wikiShareFailed'
+      });
+    } catch {
+      setActionNotice({ type: 'error', key: 'kbDetail.wikiShareFailed' });
+    } finally {
+      setPageActionBusy(false);
+    }
+  };
+
   const [pages, setPages] = useState([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -412,7 +508,38 @@ function WikiView({ kbId, initialSlug }) {
           <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-gray-900">
             {selectedPage.title || pageDetail?.title}
           </h2>
+          <button
+            type="button"
+            onClick={handleToggleFavorite}
+            disabled={!selectedSlug}
+            aria-label={t(favoriteSlugs.includes(selectedSlug) ? 'kbDetail.wikiUnfavorite' : 'kbDetail.wikiFavorite')}
+            title={t(favoriteSlugs.includes(selectedSlug) ? 'kbDetail.wikiUnfavorite' : 'kbDetail.wikiFavorite')}
+            className="rounded-lg p-2 text-amber-500 disabled:text-gray-300"
+          >
+            <Star className="h-5 w-5" fill={favoriteSlugs.includes(selectedSlug) ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            type="button"
+            onClick={handleSharePage}
+            disabled={!selectedSlug || pageActionBusy}
+            aria-label={t('kbDetail.wikiShare')}
+            title={t('kbDetail.wikiShare')}
+            className="rounded-lg p-2 text-blue-600 disabled:text-gray-300"
+          >
+            {pageActionBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Share2 className="h-5 w-5" />}
+          </button>
         </header>
+        {actionNotice && (
+          <div
+            role="status"
+            className={clsx(
+              'mx-4 mt-2 rounded-xl px-3 py-2 text-xs',
+              actionNotice.type === 'error' ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'
+            )}
+          >
+            {t(actionNotice.key)}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto no-scrollbar pb-20">
           <div className="p-4">
             <div className="rounded-2xl bg-white p-4 shadow-sm">
@@ -575,6 +702,31 @@ function WikiView({ kbId, initialSlug }) {
           </button>
         )}
       </div>
+
+      {favoriteSlugs.length > 0 && (
+        <section className="rounded-2xl bg-white p-3 shadow-sm" aria-label={t('kbDetail.wikiFavoritesTitle')}>
+          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-gray-700">
+            <Star className="h-3.5 w-3.5 text-amber-500" fill="currentColor" />
+            {t('kbDetail.wikiFavoritesTitle')} ({favoriteSlugs.length})
+          </h3>
+          <div className="flex flex-wrap gap-2">
+            {favoriteSlugs.map((slug) => {
+              const match = pages.find((item) => String(item.slug || item.id || '') === slug);
+              return (
+                <button
+                  key={slug}
+                  type="button"
+                  onClick={() => openWikiRef(slug)}
+                  className="max-w-full truncate rounded-full bg-amber-50 px-3 py-1.5 text-xs text-amber-800 active:scale-95"
+                  title={match?.title || slug}
+                >
+                  {match?.title || slug}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {(loadErrors.length > 0 || listError) && (
         <button

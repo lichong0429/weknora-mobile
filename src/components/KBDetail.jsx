@@ -130,11 +130,13 @@ function KBDetail() {
 
   // 从聊天正文的 [[wiki 页面]] 链接跳进来：自动切到 wiki 标签，
   // 并把 slug 交给 WikiView 直接打开该页（wiki 未启用时保持原标签，不做无意义的跳转）
-  const wikiSlugFromRoute = location.state?.wikiSlug || '';
+  const routeParams = new URLSearchParams(location.search || '');
+  const wikiSlugFromRoute = location.state?.wikiSlug || routeParams.get('wikiSlug') || '';
+  const requestedTab = routeParams.get('tab');
   useEffect(() => {
-    if (!wikiSlugFromRoute || !wikiEnabled) return;
-    setActiveTab('wiki');
-  }, [wikiSlugFromRoute, wikiEnabled]);
+    if (requestedTab === 'wiki' && wikiEnabled) setActiveTab('wiki');
+    else if (wikiSlugFromRoute && wikiEnabled) setActiveTab('wiki');
+  }, [requestedTab, wikiSlugFromRoute, wikiEnabled]);
 
   // Fetch tags once
   useEffect(() => {

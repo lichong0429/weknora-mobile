@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
 import { useI18n } from '../i18n/I18nContext.jsx';
 import { login as apiLogin, fetchMe, switchToApiKeyMode } from '../api/auth.js';
@@ -48,7 +48,12 @@ import {
  */
 function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { t } = useI18n();
+  const returnTo = location.pathname === '/login'
+    ? '/'
+    : `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
+  const safeReturnTo = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/';
   const cfg = getConfig();
 
   const [mode, setMode] = useState(() => {
@@ -440,7 +445,7 @@ function Login() {
                 {identity.tenant && <p className="text-xs text-green-700">{t('login.tenant')}{identity.tenant}</p>}
                 <button
                   type="button"
-                  onClick={() => navigate('/', { replace: true })}
+                  onClick={() => navigate(safeReturnTo, { replace: true })}
                   className="mt-2 w-full rounded-lg bg-green-600 px-3 py-2 text-sm font-medium text-white hover:bg-green-700"
                 >
                   {t('login.enterApp')}
@@ -651,7 +656,7 @@ function Login() {
           {identity && (
             <button
               type="button"
-              onClick={() => navigate('/', { replace: true })}
+              onClick={() => navigate(safeReturnTo, { replace: true })}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-brand-600"
             >
               <LogIn className="h-4 w-4" /> {t('login.enterApp')}

@@ -10,8 +10,8 @@ android {
         applicationId "com.weknora.mobile"
         minSdk 24
         targetSdk 36
-        versionCode 2026092937
-        versionName "2.0.2"
+        versionCode 2026122301
+        versionName "2.1.0"
     }
 
     signingConfigs {
