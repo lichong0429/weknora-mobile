@@ -314,6 +314,64 @@ check('服务端中文原因：原样透出', passthrough.message, '已达到 To
 const unknown = describeStreamError(null);
 check('空异常：不崩且给出兜底文案', unknown.kind, 'unknown');
 
+// ---------------- 8) 会话忙 409 / code 1005（another turn is already running） ----------------
+// 真实反馈：上一轮还没结束（或断开连接后残留）时再提问，后端返回
+// HTTP 409 + {"error":{"code":1005,"message":"another turn is already running in this session"}}。
+// 旧逻辑没有 409 分支，落到「响应不是流式 → 请求没走到问答处理器」并指导去查反向代理，是误导。
+{
+  const raw = '{"error":{"code":1005,"details":null,"message":"another turn is already running in this session"},"success":false}';
+  const busyDiag = diagnoseNoAnswer(
+    { status: 409, contentType: 'application/json; charset=utf-8', frames: 0, bytes: 0, sampleRaw: raw, requestId: 'req-1' },
+    { types: {}, interrupted: true }
+  );
+  check('409 会话忙：level 归为 backend', busyDiag.level, 'backend');
+  checkTrue(
+    '409 会话忙：不再误判为「请求没走到问答处理器」',
+    !busyDiag.verdict.includes('没走到问答处理器') && !busyDiag.verdict.includes('不是流式'),
+    `verdict=${busyDiag.verdict}`
+  );
+  checkTrue(
+    '409 会话忙：结论点明上一轮还在生成',
+    busyDiag.verdict.includes('上一轮') && busyDiag.verdict.includes('生成'),
+    `verdict=${busyDiag.verdict}`
+  );
+  checkTrue(
+    '409 会话忙：action 给出等结束或点停止',
+    busyDiag.action.includes('停止') || busyDiag.action.includes('等'),
+    `action=${busyDiag.action}`
+  );
+  checkTrue('409 会话忙：证据里保留响应样本', busyDiag.detail.some((d) => String(d).includes('another turn is already running')));
+}
+
+// 没有 status 但 sampleRaw 带文案时也应识别（防御旧路径 / 网关改写保留正文）
+{
+  const busyByText = diagnoseNoAnswer(
+    { status: 400, contentType: 'application/json', sampleRaw: '{"error":{"message":"another turn is already running in this session"}}' },
+    { types: {} }
+  );
+  checkTrue(
+    '会话忙文案兜底：即使 status 不是 409 也能识别',
+    busyByText.verdict.includes('上一轮'),
+    `verdict=${busyByText.verdict}`
+  );
+}
+
+// describeStreamError：chatStream 抛错带 status（client.js），也兼容只有文案的 Error
+{
+  const busyByStatus = describeStreamError(Object.assign(new Error('another turn is already running in this session'), { status: 409 }));
+  check('busy 错误：归类为 session-busy', busyByStatus.kind, 'session-busy');
+  checkTrue('busy 错误：文案是中文人话、不直接抛英文', !busyByStatus.message.includes('another turn'), `message=${busyByStatus.message}`);
+
+  const busyByMsg = describeStreamError(new Error('another turn is already running in this session'));
+  check('busy 错误（无 status）：仍归类为 session-busy', busyByMsg.kind, 'session-busy');
+
+  const busyByHttp = describeStreamError(new Error('HTTP 409'));
+  check('HTTP 409：归类为 session-busy 而非普通 rejected', busyByHttp.kind, 'session-busy');
+
+  const busyByStatusOnly = describeStreamError(Object.assign(new Error('conflict'), { status: 409 }));
+  check('只有 status=409 也能识别', busyByStatusOnly.kind, 'session-busy');
+}
+
 console.log(
   failures.length
     ? `\n未通过：${failures.length} 项`

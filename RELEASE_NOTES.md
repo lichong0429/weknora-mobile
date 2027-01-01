@@ -1,29 +1,37 @@
-# WeKnora Mobile v2.1.0
+<!-- 发版前请将本文件内容替换为「当版」说明；若留空或删除本文件，CI 会自动回退为 Full Changelog 链接。 -->
 
-Wiki 详情页新增 **本机收藏** 与 **页面链接分享**，并补齐登录回跳和深链定位。
+# WeKnora Mobile v2.1.1
 
-## 新增：Wiki 页面收藏
+修复「提问被 HTTP 409 拒绝（another turn is already running）」及由此产生的误导性诊断。
 
-- 详情页右上角新增星标按钮，可收藏 / 取消收藏当前 Wiki 页面，并在页内给出状态提示。
-- 收藏按知识库隔离，保存在本机 `localStorage`；刷新或重开应用后仍可恢复。
-- Wiki 列表顶部在存在收藏时显示「收藏的 Wiki 页面」入口，点击即可重新打开对应页面。
-- 说明：WeKnora 后端目前没有 Wiki 页面收藏接口，因此收藏是**本机持久化**，不会跨设备同步。
+## 问题
 
-## 新增：Wiki 页面分享
+**现象**：提问后整轮得不到回答，诊断卡片给出「响应不是流式 → 请求没走到问答处理器」的结论，并建议检查反向代理。服务端实际返回的是：
 
-- 详情页新增分享按钮：优先调用系统分享面板，不支持时自动复制链接。
-- 分享链接格式为 `/kb/:id?tab=wiki&wikiSlug=...`，可直接定位到知识库中指定 Wiki 页面。
-- 链接属于**登录后访问**的页面地址：对方打开后仍需登录并具备该知识库的访问权限，不是匿名公开网页发布。
-- 兼容 BrowserRouter 与 HashRouter 两种路由模式，并支持从登录页登录后回跳到目标 Wiki 页面。
+```
+HTTP 409  {"error":{"code":1005,"message":"another turn is already running in this session"}}
+```
 
-## Android WebView 说明
+**真实原因**：WeKnora 对每个会话维护一个「正在生成的轮次」（live run），同一会话同时只能跑一轮；上一轮还没结束时再提问，后端会直接以 409 拒绝。后端设计上**客户端断开 SSE 不会停止后台这一轮**，所以以下情况都会让会话处于「忙」：
 
-- APK 内 WebView 从本地 `file://` 加载页面，本身无法生成网页链接。
-- 「设置 → 账号与连接」新增可选的「移动端网页地址」，填写已部署的 Web/PWA 地址（如 `https://weknora.example.com`）后即可分享可访问的指定页面链接。
-- 未填写该地址时点击分享会明确提示先在设置中配置，不会生成不可用的本地文件链接。
+- 上一轮还在生成时又发了新问题；
+- 点「停止」时停止请求未真正生效（旧代码在没拿到 `message_id` 时会跳过 stop，且顺序是先断流再发 stop）；
+- 离开页面后再回来，本地「生成中」状态已丢失，但服务端那轮可能还在跑。
 
-## 测试与工程
+## 修复内容
 
-- 新增 `src/utils/wikiPageActions.js` 与 `scripts/test-wiki-page-actions.mjs`，覆盖收藏隔离与持久化、存储异常兜底、链接编码、BrowserRouter / HashRouter 链接拼接等 21 项回归测试。
-- 新增中英文双语文案，i18n 校验覆盖 zh / en 各 340 条。
-- `npm run check` 全量通过，常规构建与 WebView 构建均通过。
+### 1. 诊断不再误判（`src/utils/chatDiagnosis.js`）
+- 为 **HTTP 409 / code 1005** 增加独立分支：结论明确写「该会话上一轮回答还在生成中（HTTP 409），本次提问没有进入生成阶段」，并给出可操作建议（等它结束，或点「停止」）。
+- `describeStreamError` 识别 409 / `another turn is already running`，归类为 `session-busy`，不再把英文原文直接丢给用户。
+- `chatStream` 抛出的错误对象现在带上 `status` 与后端 `code`（`src/api/client.js`），判定不再依赖文案匹配。
+
+### 2. 防止重复触发与自动恢复（`src/components/Chat.jsx`）
+- 发送前同时检查同步标志 `streamingRef`：极短时间内连按两次发送不会再并发发出两个请求（那样必有一个 409）。
+- 「停止」逻辑修正：`lastMessageId` 为空时，从消息列表里找最近一条服务端真实助手消息的 id 兜底（后端 stop 接口 `message_id` 为必填）；并改为**先发 stop、再断开本地流**。
+- 收到 409 时的自动恢复：回滚本轮刚插入的占位消息、把问题填回输入框、用上一轮助手消息 id 调停止接口释放会话，并显示明确提示。
+
+### 3. 测试
+- `test-chat-diagnosis.mjs`：47 → 58 项（新增 409/1005 分支、文案兜底、`describeStreamError` 归类等）。
+- 新增 `test-chat-turn.mjs`（8 项）：锁定「本地占位 id 绝不能当 message_id 调 stop」。
+- 两处新逻辑均做了变异检验：还原旧实现后测试立即失败。
+- 全链 `npm run check` 通过，WebView 产物构建通过。

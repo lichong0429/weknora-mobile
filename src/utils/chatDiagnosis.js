@@ -105,6 +105,23 @@ export function diagnoseNoAnswer(diag = {}, events = {}) {
     };
   }
 
+  // 2.2) 会话忙：该会话已有一轮在生成（HTTP 409 / code 1005）。
+  //      必须单独判定、且排在「响应不是流式」之前：409 的响应体是 JSON，
+  //      否则会被误判成「反向代理改写了响应 / 请求没走到问答处理器」。
+  //      后端把会话里正在跑的轮次记为 live run，且**客户端断开 SSE 不会停止它**
+  //      （qa_turn_lease_test: "HTTP disconnect must not stop the detached turn"）——
+  //      所以上一轮尚未结束时再提问就会拿到这个 409。
+  if (status === 409 || /another turn is already running/i.test(String(sampleRaw || ''))) {
+    return {
+      ...done,
+      level: 'backend',
+      verdict: '该会话上一轮回答还在生成中（HTTP 409），本次提问没有进入生成阶段。',
+      action:
+        '等上一轮结束再提问，或先点「停止」结束上一轮。'
+        + '若上一轮已经中断但服务端仍报忙，稍等几秒再试。'
+    };
+  }
+
   // 2.5) 限流 / 模型额度用尽。必须排在「响应不是流式」之前：
   //      429 通常就是 JSON 错误体（client.js 在 !res.ok 抛错前已 report 了 status
   //      与 contentType），否则会被误判成「反向代理改写响应」—— 恰好把真正的原因藏起来，
@@ -268,10 +285,26 @@ export function describeStreamError(err) {
     return { kind: 'aborted', message: '已停止生成。' };
   }
 
+  // 会话忙（HTTP 409 / code 1005）：该会话里已有一轮在生成。
+  // chatStream 抛错时带上了 status（client.js），所以优先看 status；
+  // 文案匹配兜底历史路径与直接构造的 Error('HTTP 409')。
+  if (err.status === 409 || /another turn is already running/i.test(raw)) {
+    return {
+      kind: 'session-busy',
+      message: '该会话上一轮还在生成中，不能同时跑两轮。请等它结束，或先点「停止」再重新提问。'
+    };
+  }
+
   // 服务端返回的状态码（chatStream 在 !res.ok 时抛 new Error('HTTP xxx' 或后端 message)）
   const httpMatch = raw.match(/HTTP\s+(\d{3})/i);
   if (httpMatch) {
     const code = Number(httpMatch[1]);
+    if (code === 409) {
+      return {
+        kind: 'session-busy',
+        message: '该会话上一轮还在生成中，不能同时跑两轮。请等它结束，或先点「停止」再重新提问。'
+      };
+    }
     if (code === 429) {
       return {
         kind: 'rate-limit',

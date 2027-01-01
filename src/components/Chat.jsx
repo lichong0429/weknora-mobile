@@ -22,6 +22,7 @@ import 'katex/dist/katex.min.css';
 import { MarkdownImage } from './MarkdownImage.jsx';
 import { diagnoseNoAnswer, describeStreamError, formatDiagnosisReport } from '../utils/chatDiagnosis.js';
 import { isTerminalStreamEvent } from '../utils/chatStreamProtocol.js';
+import { pickServerAssistantId } from '../utils/chatTurn.js';
 import {
   extractCitations, extractInlineThinking, resolveCitation, stripIncompleteCitationTag,
   truncateMiddle, domainOf, CITE_KB_PREFIX, CITE_WEB_PREFIX, WIKI_PREFIX
@@ -223,7 +224,9 @@ function Chat() {
   };
 
   const handleSend = async () => {
-    if (!input.trim() || streaming) return;
+    // streamingRef 是同步标志：只看 streaming state 时，极短时间内连按两次 Enter
+    // 会在 setState 生效前都通过检查 → 同一会话并发发两轮 → 第二轮必被服务端 409 拒绝。
+    if (!input.trim() || streaming || streamingRef.current) return;
     if (selectedKBs.length === 0 && !selectedAgentId) {
       setStreamError(t('chat.selectKbFirst'));
       return;
@@ -382,11 +385,24 @@ function Chat() {
           appVersion: APP_VERSION
         }));
         setStreamError(friendly.message);
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (!last || last.role !== 'assistant') return prev;
-          return [...prev.slice(0, -1), { ...last, content: last.content || `${t('chat.requestFailed')}${friendly.message}` }];
-        });
+        if (friendly.kind === 'session-busy') {
+          // 该会话已有上一轮在生成（HTTP 409 / code 1005）：
+          // 1) 回滚本轮刚插入的两条占位消息 —— 本轮根本没进入生成
+          // 2) 把问题填回输入框，用户可直接再发送
+          // 3) 用上一轮的 assistant message id 调 stop，替用户释放占用
+          setMessages((prev) => prev.filter((m) => m.id !== userMessage.id && m.id !== assistantMessage.id));
+          setInput((cur) => (cur.trim() ? cur : query));
+          const prevId = lastMessageId || pickServerAssistantId(messages);
+          if (prevId) {
+            try { await Session.stop(id, prevId); } catch {}
+          }
+        } else {
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (!last || last.role !== 'assistant') return prev;
+            return [...prev.slice(0, -1), { ...last, content: last.content || `${t('chat.requestFailed')}${friendly.message}` }];
+          });
+        }
       }
     } finally {
       clearTimeout(timeoutId);
@@ -399,10 +415,21 @@ function Chat() {
   };
 
   const handleStop = async () => {
-    abortRef.current?.abort();
-    if (lastMessageId) {
-      try { await Session.stop(id, lastMessageId); } catch {}
+    // 目标是「让服务端真的把这轮停掉」。StopSession 必须带 message_id
+    // （后端 binding:"required"）；流刚开始、还没收到 assistant_message_id 事件时
+    // lastMessageId 为空，以前会直接跳过 stop → 服务端那轮继续跑 → 下一问 409。
+    // 这里用消息列表里最近一条服务端 assistant 消息兜底。
+    const targetId = lastMessageId || pickServerAssistantId(messages);
+    if (targetId) {
+      // 先让服务端收到停止标记，再断开本地 SSE：后端 helpers.go 的注释写明
+      // 「客户端先关流、再 POST /stop」的旧路径里 stop 标记可能没机会转成取消，
+      // 生成会继续跑完 —— 正是下一次提问 409 的来源。
+      await Promise.race([
+        Session.stop(id, targetId).catch(() => {}),
+        new Promise((r) => setTimeout(r, 1200))
+      ]);
     }
+    abortRef.current?.abort();
     setStreaming(false);
     streamingRef.current = false;
   };

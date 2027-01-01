@@ -565,14 +565,22 @@ export async function* chatStream(sessionId, payload, { type = 'knowledge', sign
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     let raw = '';
+    let errCode;
     try {
       raw = await res.text();
-      msg = JSON.parse(raw).error?.message || msg;
+      const parsed = JSON.parse(raw);
+      msg = parsed.error?.message || msg;
+      errCode = parsed.error?.code;
     } catch {}
     stats.sampleRaw = (raw || '').slice(0, 300);
     report({ sampleRaw: stats.sampleRaw });
     logResponse({ status: res.status, statusText: res.statusText, error: msg });
-    throw new Error(msg);
+    // 把 HTTP 状态与后端错误码带到 Error 上：describeStreamError 靠 status 区分
+    // 409（会话忙）与 429/5xx，不能只靠 message 文案匹配。
+    const err = new Error(msg);
+    err.status = res.status;
+    if (errCode !== undefined) err.code = errCode;
+    throw err;
   }
   // 非 SSE 响应（如后端直接返回 JSON）——读取完整 body 作为错误消息
   const contentType = res.headers.get('content-type') || '';
